@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASTRA | AI Emergency Response</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto:wght@300;400;700&display=swap" rel="stylesheet">
+
+    <!-- Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Markdown Parser for AI responses -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <style>
+        :root {
+            --astra-blue: #00f2ff;
+            --astra-red: #ff2a2a;
+            --astra-bg: #0a0f1c;
+            --astra-purple: #bd00ff;
+        }
+
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: var(--astra-bg);
+            overflow: hidden; /* Prevent scrolling */
+            margin: 0;
+            padding: 0;
+        }
+
+        /* Map Container - Fixed Positioning */
+        #map {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0;
+            background: #0a0f1c; /* Fallback color */
+        }
+
+        /* HUD Overlay */
+        .hud-panel {
+            background: rgba(10, 15, 28, 0.9);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            box-shadow: 0 0 20px rgba(0, 242, 255, 0.1);
+            transition: all 0.3s ease;
+        }
+
+        .hud-title {
+            font-family: 'Orbitron', sans-serif;
+            letter-spacing: 2px;
+        }
+
+        /* Voice Visualizer Pulse */
+        .mic-active {
+            animation: pulse-red 1.5s infinite;
+            background-color: rgba(255, 42, 42, 0.2);
+            border-color: var(--astra-red);
+            color: var(--astra-red);
+        }
+
+        .mic-listening {
+            animation: pulse-blue 1.5s infinite;
+            background-color: rgba(0, 242, 255, 0.2);
+            border-color: var(--astra-blue);
+            color: var(--astra-blue);
+        }
+        
+        .mic-ai {
+            animation: pulse-purple 1.5s infinite;
+            background-color: rgba(189, 0, 255, 0.2);
+            border-color: var(--astra-purple);
+            color: var(--astra-purple);
+        }
+
+        @keyframes pulse-blue {
+            0% { box-shadow: 0 0 0 0 rgba(0, 242, 255, 0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(0, 242, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(0, 242, 255, 0); }
+        }
+
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(255, 42, 42, 0.4); }
+            70% { box-shadow: 0 0 0 20px rgba(255, 42, 42, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 42, 42, 0); }
+        }
+        
+        @keyframes pulse-purple {
+            0% { box-shadow: 0 0 0 0 rgba(189, 0, 255, 0.4); }
+            70% { box-shadow: 0 0 0 20px rgba(189, 0, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(189, 0, 255, 0); }
+        }
+
+        /* Emergency Mode Styling */
+        body.emergency-mode .hud-panel {
+            border-color: var(--astra-red);
+            box-shadow: 0 0 30px rgba(255, 42, 42, 0.3);
+        }
+        
+        body.emergency-mode #emergency-overlay {
+            display: flex;
+        }
+
+        /* Custom Scrollbar for Logs */
+        .log-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+        .log-scroll::-webkit-scrollbar-track {
+            background: rgba(0,0,0,0.3);
+        }
+        .log-scroll::-webkit-scrollbar-thumb {
+            background: #333;
+            border-radius: 3px;
+        }
+        
+        /* AI Response Panel */
+        .ai-content p { margin-bottom: 0.5rem; }
+        .ai-content ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 0.5rem; }
+        .ai-content strong { color: var(--astra-blue); }
+        
+        /* Customize Layer Control */
+        .leaflet-control-layers {
+            background: rgba(10, 15, 28, 0.9) !important;
+            color: #fff !important;
+            border: 1px solid #00f2ff !important;
+            border-radius: 8px !important;
+        }
+    </style>
+</head>
+<body class="relative text-white">
+
+    <!-- Background Map -->
+    <div id="map"></div>
+
+    <!-- START SCREEN OVERLAY -->
+    <div id="start-screen" class="fixed inset-0 bg-slate-900/95 z-[2000] flex flex-col items-center justify-center text-center p-6 backdrop-blur-md transition-opacity duration-500">
+        <h1 class="text-5xl md:text-7xl font-black text-cyan-400 mb-2 tracking-tighter" style="font-family: 'Orbitron', sans-serif;">ASTRA</h1>
+        <p class="text-gray-400 mb-8 text-lg tracking-widest uppercase">AI Emergency Response System</p>
+        
+        <!-- HTTP Warning for Mobile IP Access -->
+        <div id="http-warning" class="hidden bg-red-950/50 border border-red-500/50 p-4 rounded-lg mb-8 max-w-md mx-auto text-left">
+            <h3 class="font-bold text-red-400 mb-2 flex items-center gap-2">
+                <i class="fa-solid fa-triangle-exclamation"></i> CONNECTION WARNING
+            </h3>
+            <p class="text-xs text-gray-300">
+                You are connecting via <strong>HTTP</strong> (Insecure). 
+                Most mobile browsers block GPS access on insecure connections (like local IP addresses).
+            </p>
+            <div class="mt-2 text-xs text-orange-300">
+                <i class="fa-solid fa-info-circle"></i> System will switch to <strong>Simulation Mode</strong> if GPS is blocked.
+            </div>
+        </div>
+    
+        <button onclick="astra.startSystem()" class="group relative bg-cyan-500 hover:bg-cyan-400 text-black font-bold py-4 px-10 rounded-full text-xl shadow-[0_0_30px_rgba(0,242,255,0.4)] transition-all transform hover:scale-105 active:scale-95">
+            <span class="flex items-center gap-3">
+                <i class="fa-solid fa-power-off"></i> 
+                INITIALIZE SYSTEM
+            </span>
+            <div class="absolute inset-0 rounded-full border-2 border-white/20 animate-ping opacity-20 group-hover:opacity-40"></div>
+        </button>
+        
+        <p class="mt-6 text-xs text-gray-500">
+            Please allow <strong>Location</strong> and <strong>Microphone</strong> permissions when prompted.
+        </p>
+    </div>
+
+    <!-- HUD: Top Bar -->
+    <div class="absolute top-0 left-0 w-full p-4 z-[1000] flex justify-between items-start pointer-events-none">
+        
+        <!-- Brand / Status -->
+        <div class="hud-panel p-4 rounded-br-2xl pointer-events-auto min-w-[200px]">
+            <h1 class="text-2xl font-bold text-cyan-400 hud-title flex items-center gap-2">
+                <i class="fa-solid fa-satellite-dish"></i> ASTRA
+            </h1>
+            <div class="mt-2 text-xs text-gray-400 uppercase tracking-widest">System Status</div>
+            <div id="system-status" class="text-sm font-semibold text-emerald-400">ONLINE - STANDBY</div>
+            
+            <div class="mt-3 flex items-center gap-2">
+                <div id="gps-indicator" class="w-2 h-2 rounded-full bg-gray-500"></div>
+                <span id="gps-status" class="text-xs text-gray-300">Waiting for start...</span>
+            </div>
+        </div>
+        
+        <!-- AI Tools & SOS -->
+        <div class="flex gap-2 pointer-events-auto">
+             <!-- Medic AI Button -->
+             <button onclick="astra.toggleMedicPanel()" class="bg-purple-900/80 hover:bg-purple-800 text-purple-100 font-bold py-3 px-4 rounded-bl-2xl shadow-lg border-b-4 border-purple-950 active:border-b-0 active:mt-1 transition-all flex items-center gap-2">
+                <i class="fa-solid fa-user-doctor text-xl"></i>
+                <span class="hidden md:inline">✨ Medic AI</span>
+            </button>
+
+            <!-- Emergency Big Button -->
+            <button onclick="astra.triggerEmergency('Manual Override')" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-6 rounded-bl-2xl shadow-lg border-b-4 border-red-900 active:border-b-0 active:mt-1 transition-all flex items-center gap-3">
+                <i class="fa-solid fa-truck-medical text-xl"></i>
+                <span>SOS</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- HUD: AI Medic Panel (Center Screen - Initially Hidden) -->
+    <div id="medic-panel" class="absolute top-1/4 left-1/2 transform -translate-x-1/2 w-[90%] md:w-[600px] z-[1000] hidden pointer-events-auto">
+        <div class="hud-panel p-6 rounded-2xl border-purple-500/50 shadow-2xl shadow-purple-900/20">
+            <div class="flex justify-between items-center mb-4 border-b border-purple-500/30 pb-2">
+                <h2 class="text-xl font-bold text-purple-400 flex items-center gap-2">
+                    <i class="fa-solid fa-staff-snake"></i> Medic AI Assistant
+                </h2>
+                <button onclick="astra.toggleMedicPanel()" class="text-gray-400 hover:text-white">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            
+            <div id="medic-content" class="bg-black/40 rounded p-4 min-h-[150px] max-h-[300px] overflow-y-auto log-scroll text-sm ai-content">
+                <div class="text-gray-500 italic text-center mt-10">
+                    "Astra, ask medic: [condition]" <br>
+                    "Astra, create report: [patient details]"
+                </div>
+            </div>
+
+            <div class="mt-4 flex justify-between items-center">
+                <div class="text-xs text-gray-500">Powered by Gemini AI</div>
+                <div id="ai-loading" class="hidden text-purple-400 text-xs animate-pulse">
+                    <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Processing...
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- HUD: Bottom Console -->
+    <div class="absolute bottom-0 left-0 w-full p-4 z-[1000] flex flex-col md:flex-row items-end gap-4 pointer-events-none">
+        
+        <!-- Voice Log -->
+        <div class="hud-panel p-4 rounded-tr-2xl pointer-events-auto w-full md:w-1/3 h-48 flex flex-col">
+            <div class="flex justify-between items-center mb-2 border-b border-gray-700 pb-2">
+                <span class="text-xs text-cyan-400 uppercase tracking-wider">Communication Log</span>
+                <i id="voice-icon" class="fa-solid fa-microphone text-gray-500"></i>
+            </div>
+            <div id="console-log" class="flex-1 overflow-y-auto log-scroll text-sm font-mono space-y-1 text-gray-300">
+                <div class="opacity-50">> System initializing...</div>
+                <div class="opacity-50">> Waiting for user input...</div>
+            </div>
+        </div>
+
+        <!-- Navigation Info (Hidden by default) -->
+        <div id="nav-panel" class="hud-panel p-4 rounded-tl-2xl pointer-events-auto w-full md:w-1/3 hidden">
+            <div class="text-xs text-red-400 uppercase tracking-wider mb-1">Target Destination</div>
+            <div id="target-name" class="text-xl font-bold text-white truncate">Searching...</div>
+            
+            <!-- Added Details Block -->
+            <div id="target-details" class="text-xs text-gray-400 mt-1 mb-2 truncate"></div>
+
+            <div class="grid grid-cols-2 gap-4 mt-3 border-t border-gray-700 pt-3">
+                <div>
+                    <div class="text-xs text-gray-500">Distance</div>
+                    <div id="target-dist" class="text-lg font-mono text-cyan-300">-- km</div>
+                </div>
+                <div>
+                    <div class="text-xs text-gray-500">ETA</div>
+                    <div id="target-eta" class="text-lg font-mono text-cyan-300">-- min</div>
+                </div>
+            </div>
+
+             <!-- Added Contact Button -->
+            <div id="target-contact" class="mt-3 hidden">
+                <a id="call-btn" href="#" class="block w-full text-center bg-green-700 hover:bg-green-600 text-white text-sm font-bold py-2 rounded transition-colors">
+                    <i class="fa-solid fa-phone mr-2"></i> Call Hospital
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Red Emergency Flash Overlay -->
+    <div id="emergency-overlay" class="fixed inset-0 bg-red-500/10 pointer-events-none hidden z-[900] flex items-center justify-center">
+        <div class="text-red-500 text-6xl font-black opacity-20 animate-pulse tracking-widest rotate-12 uppercase border-4 border-red-500/30 p-10 rounded-xl">
+            EMERGENCY ACTIVE
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <script>
+        const apiKey = ""; // API Key injected by environment
+
+        class AstraApp {
+            constructor() {
+                this.state = {
+                    isListening: false,
+                    isEmergency: false,
+                    location: null,
+                    wakeWordDetected: false,
+                    voices: [],
+                    isMedicOpen: false
+                };
+                
+                this.recognition = null;
+                this.synth = window.speechSynthesis;
+                this.map = null;
+                this.userMarker = null;
+                this.routeLayer = null;
+                this.hospitalMarkers = [];
+
+                this.ui = {
+                    startScreen: document.getElementById('start-screen'),
+                    httpWarning: document.getElementById('http-warning'),
+                    log: document.getElementById('console-log'),
+                    voiceIcon: document.getElementById('voice-icon'),
+                    status: document.getElementById('system-status'),
+                    gps: document.getElementById('gps-status'),
+                    gpsIndicator: document.getElementById('gps-indicator'),
+                    navPanel: document.getElementById('nav-panel'),
+                    targetName: document.getElementById('target-name'),
+                    targetDetails: document.getElementById('target-details'),
+                    targetContact: document.getElementById('target-contact'),
+                    callBtn: document.getElementById('call-btn'),
+                    targetDist: document.getElementById('target-dist'),
+                    targetEta: document.getElementById('target-eta'),
+                    medicPanel: document.getElementById('medic-panel'),
+                    medicContent: document.getElementById('medic-content'),
+                    aiLoading: document.getElementById('ai-loading')
+                };
+
+                this.preInit();
+            }
+
+            // Pre-initialization: Loads map in background, checks secure context
+            preInit() {
+                this.log("System Standing By...");
+                
+                if (!window.isSecureContext) {
+                    this.ui.httpWarning.classList.remove('hidden');
+                    this.log("WARNING: Insecure context (HTTP).", "error");
+                }
+
+                // Initialize Map immediately in background
+                this.initMap();
+                
+                if (speechSynthesis.onvoiceschanged !== undefined) {
+                    speechSynthesis.onvoiceschanged = () => this.state.voices = this.synth.getVoices();
+                }
+            }
+            
+            // Called when user clicks "INITIALIZE SYSTEM"
+            startSystem() {
+                // Fade out start screen
+                this.ui.startScreen.style.opacity = '0';
+                setTimeout(() => {
+                    this.ui.startScreen.style.display = 'none';
+                }, 500);
+
+                this.log("Initializing ASTRA Core...");
+                
+                // Initialize Audio Context (requires user interaction)
+                this.speak("Astra systems online. Waiting for command.");
+                
+                // Start sensors
+                this.initSpeechRecognition();
+                this.startGeolocation();
+            }
+
+            /* --- MAP & GPS --- */
+            
+            initMap() {
+                // Initialize map centered on a default world location (London)
+                this.map = L.map('map').setView([51.505, -0.09], 13);
+                
+                // 1. Detailed Streets (OpenStreetMap) - Replaces basic view
+                const streetMap = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '© OpenStreetMap'
+                }).addTo(this.map); // Default active layer
+
+                // 2. Satellite (Esri) - Optional Layer
+                const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                    attribution: 'Tiles &copy; Esri',
+                    maxZoom: 19
+                });
+
+                // Layer Controls
+                const baseMaps = {
+                    "Detailed Streets": streetMap,
+                    "Satellite": satellite
+                };
+                
+                L.control.layers(baseMaps).addTo(this.map);
+                
+                // Fix for map not rendering tiles correctly if container size changes
+                setTimeout(() => { this.map.invalidateSize(); }, 500);
+            }
+
+            startGeolocation() {
+                if (!navigator.geolocation) {
+                    this.log("Error: Geolocation not supported", "error");
+                    this.activateSimulationMode();
+                    return;
+                }
+
+                this.ui.gps.innerText = "Acquiring Satellites...";
+                this.ui.gpsIndicator.className = "w-2 h-2 rounded-full bg-yellow-500 animate-pulse";
+                
+                // Watch Position with Fallback Timeout
+                const geoOptions = {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 0
+                };
+
+                this.geoWatchId = navigator.geolocation.watchPosition(
+                    (pos) => this.handleGPSUpdate(pos),
+                    (err) => this.handleGPSError(err),
+                    geoOptions
+                );
+
+                // Fallback: If no GPS after 10 seconds, force simulation mode
+                setTimeout(() => {
+                    if (!this.state.location) {
+                        this.log("GPS Timeout. Switching to Simulation Mode.", "error");
+                        this.activateSimulationMode();
+                    }
+                }, 10000);
+            }
+
+            handleGPSUpdate(pos) {
+                const { latitude, longitude } = pos.coords;
+                this.state.location = { lat: latitude, lng: longitude };
+                
+                this.ui.gps.innerText = `GPS LOCK: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+                this.ui.gpsIndicator.className = "w-2 h-2 rounded-full bg-green-500 animate-pulse";
+                this.ui.gpsIndicator.parentElement.classList.remove("text-red-500");
+
+                if (!this.userMarker) {
+                    const ambulanceIcon = L.divIcon({
+                        html: '<i class="fa-solid fa-truck-medical text-cyan-400 text-2xl" style="filter: drop-shadow(0 0 5px cyan);"></i>',
+                        className: 'bg-transparent',
+                        iconSize: [30, 30],
+                        iconAnchor: [15, 15]
+                    });
+                    
+                    this.userMarker = L.marker([latitude, longitude], {icon: ambulanceIcon}).addTo(this.map);
+                    this.map.setView([latitude, longitude], 15);
+                } else {
+                    this.userMarker.setLatLng([latitude, longitude]);
+                }
+            }
+
+            handleGPSError(err) {
+                console.warn(`GPS Error (${err.code}): ${err.message}`);
+                // Don't spam the log, just switch to sim mode if critical
+                if (err.code === 1 || err.code === 3) { // Denied or Timeout
+                     this.activateSimulationMode();
+                }
+            }
+
+            activateSimulationMode() {
+                if (this.state.location) return; // Already got location
+                
+                this.log("Activating Simulation Mode (New York City)", "info");
+                this.ui.gps.innerText = "SIMULATION MODE: NYC";
+                this.ui.gps.className = "text-xs text-yellow-400";
+                this.ui.gpsIndicator.className = "w-2 h-2 rounded-full bg-yellow-400";
+                
+                // Mock Location: Central Park, NY
+                const mockPos = { coords: { latitude: 40.785091, longitude: -73.968285 } };
+                this.handleGPSUpdate(mockPos);
+                this.speak("GPS signal lost. Switching to simulation mode.");
+            }
+
+            /* --- VOICE CONTROL --- */
+
+            initSpeechRecognition() {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                
+                if (!SpeechRecognition) {
+                    this.log("Browser does not support Speech API.", "error");
+                    return;
+                }
+
+                this.recognition = new SpeechRecognition();
+                this.recognition.continuous = true;
+                this.recognition.interimResults = false;
+                this.recognition.lang = 'en-US';
+
+                this.recognition.onstart = () => {
+                    this.state.isListening = true;
+                };
+
+                this.recognition.onend = () => {
+                    this.state.isListening = false;
+                    this.state.wakeWordDetected = false;
+                    this.updateVoiceUI("idle");
+                    // Auto-restart
+                    setTimeout(() => { 
+                         try { this.recognition.start(); } catch(e){} 
+                    }, 1000);
+                };
+
+                this.recognition.onresult = (event) => {
+                    const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
+                    this.processVoiceCommand(transcript);
+                };
+
+                try {
+                    this.recognition.start();
+                } catch(e) {
+                    console.log("Speech recognition start failed", e);
+                }
+            }
+
+            processVoiceCommand(text) {
+                this.log(`Received: "${text}"`);
+                
+                // Wake Word Logic
+                if (text.includes("astra")) {
+                    this.state.wakeWordDetected = true;
+                    this.updateVoiceUI("active");
+                    
+                    // Direct AI Commands
+                    if (text.includes("ask medic") || text.includes("create report")) {
+                        this.handleAICommand(text);
+                        return;
+                    }
+
+                    if (text.split(" ").length < 2) {
+                         this.speak("Listening.");
+                         return;
+                    }
+                }
+
+                if (this.state.wakeWordDetected || text.includes("astra")) {
+                    if (text.includes("emergency") || text.includes("help")) {
+                        this.triggerEmergency("Voice Command");
+                    }
+                    else if (text.includes("status") || text.includes("report")) {
+                        this.reportStatus();
+                    }
+                    else if (text.includes("cancel") || text.includes("stop")) {
+                        this.cancelEmergency();
+                    }
+                    else if (text.includes("medic") || text.includes("protocol")) {
+                         this.handleAICommand(text);
+                    }
+                    
+                    clearTimeout(this.wakeTimeout);
+                    this.wakeTimeout = setTimeout(() => {
+                        this.state.wakeWordDetected = false;
+                        this.updateVoiceUI("idle");
+                    }, 5000);
+                }
+            }
+
+            /* --- GEMINI AI INTEGRATION --- */
+
+            toggleMedicPanel() {
+                this.state.isMedicOpen = !this.state.isMedicOpen;
+                if (this.state.isMedicOpen) {
+                    this.ui.medicPanel.classList.remove('hidden');
+                } else {
+                    this.ui.medicPanel.classList.add('hidden');
+                }
+            }
+
+            async handleAICommand(text) {
+                if (!this.state.isMedicOpen) this.toggleMedicPanel();
+                this.ui.aiLoading.classList.remove('hidden');
+                this.updateVoiceUI("ai");
+                
+                let prompt = "";
+                let systemInstruction = "";
+
+                if (text.includes("report")) {
+                     prompt = `Generate a structured SBAR (Situation, Background, Assessment, Recommendation) ambulance handover report based on this input: "${text}". Keep it concise and professional for hospital staff.`;
+                     systemInstruction = "You are an emergency response AI. Output Markdown.";
+                } else {
+                     prompt = `Provide a concise medical emergency protocol checklist for: "${text}". Use bullet points. Prioritize life-saving steps first.`;
+                     systemInstruction = "You are an expert paramedic AI assistant. Provide short, actionable checklists.";
+                }
+
+                try {
+                    const response = await this.callGemini(prompt, systemInstruction);
+                    const htmlContent = marked.parse(response);
+                    this.ui.medicContent.innerHTML = htmlContent;
+                    
+                    // Read out the first line or summary
+                    const summary = response.split('\n')[0].replace(/[*#]/g, '');
+                    this.speak(`Here is the information for ${summary}`);
+
+                } catch (error) {
+                    this.ui.medicContent.innerHTML = `<span class="text-red-400">AI Error: ${error.message}</span>`;
+                    this.speak("I encountered an error connecting to the medical database.");
+                } finally {
+                    this.ui.aiLoading.classList.add('hidden');
+                    this.updateVoiceUI("active");
+                }
+            }
+
+            async callGemini(userQuery, systemPrompt) {
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+                
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: userQuery }] }],
+                        systemInstruction: { parts: [{ text: systemPrompt }] }
+                    })
+                });
+
+                if (!response.ok) throw new Error("AI Service Unavailable");
+                
+                const data = await response.json();
+                return data.candidates[0].content.parts[0].text;
+            }
+
+            /* --- CORE UTILS --- */
+
+            updateVoiceUI(state) {
+                // Reset classes
+                this.ui.voiceIcon.className = "fa-solid fa-microphone p-2 rounded-full transition-all";
+                
+                if (state === "active") {
+                    this.ui.voiceIcon.classList.add("mic-listening", "text-cyan-400");
+                } else if (state === "emergency") {
+                    this.ui.voiceIcon.classList.add("mic-active", "text-red-500");
+                } else if (state === "ai") {
+                    this.ui.voiceIcon.classList.add("mic-ai", "text-purple-400");
+                } else {
+                    this.ui.voiceIcon.classList.add("text-gray-500");
+                }
+            }
+
+            speak(text) {
+                // Stop previous speech to avoid overlapping
+                this.synth.cancel();
+
+                this.log(`ASTRA: ${text}`);
+                const utterance = new SpeechSynthesisUtterance(text);
+                
+                const voices = this.synth.getVoices();
+                const preferredVoice = voices.find(v => v.name.includes("Google US English") || v.name.includes("Samantha"));
+                if (preferredVoice) utterance.voice = preferredVoice;
+
+                utterance.rate = 1.1;
+                this.synth.speak(utterance);
+            }
+
+            log(msg, type="info") {
+                const color = type === "error" ? "text-red-400" : "text-cyan-300";
+                const div = document.createElement('div');
+                div.className = `border-l-2 border-gray-700 pl-2 ${color}`;
+                div.innerText = `> ${msg}`;
+                this.ui.log.appendChild(div);
+                this.ui.log.scrollTop = this.ui.log.scrollHeight;
+            }
+
+            triggerEmergency(source) {
+                if (this.state.isEmergency) return;
+                
+                this.state.isEmergency = true;
+                document.body.classList.add('emergency-mode');
+                this.ui.status.innerText = "CRITICAL EMERGENCY - SCANNING";
+                this.ui.status.className = "text-sm font-bold text-red-500 animate-pulse";
+                this.updateVoiceUI("emergency");
+
+                this.speak("Emergency declared. Accessing global database. Finding nearest emergency service.");
+                this.log(`Emergency triggered by ${source}`, "error");
+
+                this.findNearestHospital();
+            }
+
+            cancelEmergency() {
+                this.state.isEmergency = false;
+                document.body.classList.remove('emergency-mode');
+                this.ui.status.innerText = "ONLINE - STANDBY";
+                this.ui.status.className = "text-sm font-semibold text-emerald-400";
+                this.ui.navPanel.classList.add('hidden');
+                
+                if (this.routeLayer) this.map.removeLayer(this.routeLayer);
+                this.hospitalMarkers.forEach(m => this.map.removeLayer(m));
+                this.hospitalMarkers = [];
+                
+                this.speak("Emergency mode cancelled.");
+            }
+
+            reportStatus() {
+                const lat = this.state.location?.lat.toFixed(4) || "Unknown";
+                this.speak(`System normal. Latitude ${lat}.`);
+            }
+
+            async findNearestHospital() {
+                if (!this.state.location) {
+                    this.speak("Waiting for GPS lock.");
+                    return;
+                }
+
+                const { lat, lng } = this.state.location;
+                
+                // Real Data Query: Radius expanded to 10km (10000m)
+                // Looks for hospitals. We will prioritize those with emergency=yes in JS logic
+                const overpassQuery = `
+                    [out:json];
+                    (
+                      node["amenity"="hospital"](around:10000,${lat},${lng});
+                      way["amenity"="hospital"](around:10000,${lat},${lng});
+                      relation["amenity"="hospital"](around:10000,${lat},${lng});
+                    );
+                    out center;
+                `;
+                
+                try {
+                    this.log("Querying Real-time Database (10km radius)...");
+                    const response = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`);
+                    const data = await response.json();
+                    
+                    if (data.elements.length === 0) {
+                        // NO SIMULATION FALLBACK - Honest reporting
+                        this.speak("Alert. No registered hospitals found within 10 kilometers. Please verify your location.");
+                        this.log("Zero results from Overpass API.", "error");
+                        return;
+                    }
+
+                    // Sort by distance
+                    let hospitals = data.elements.map(el => {
+                        const hLat = el.lat || el.center.lat;
+                        const hLon = el.lon || el.center.lon;
+                        const dist = this.calculateDistance(lat, lng, hLat, hLon);
+                        return {
+                            el: el,
+                            dist: dist,
+                            isEmergency: el.tags['emergency'] === 'yes'
+                        };
+                    });
+
+                    // Logic: Find closest "Emergency" hospital first. If none, just closest hospital.
+                    hospitals.sort((a, b) => a.dist - b.dist);
+                    
+                    let bestTarget = hospitals.find(h => h.isEmergency) || hospitals[0];
+
+                    const el = bestTarget.el;
+                    const finalTarget = { 
+                        name: el.tags.name || "Unnamed Medical Facility", 
+                        lat: bestTarget.el.lat || bestTarget.el.center.lat, 
+                        lng: bestTarget.el.lon || bestTarget.el.center.lon,
+                        phone: el.tags['phone'] || el.tags['contact:phone'] || null,
+                        address: el.tags['addr:street'] ? `${el.tags['addr:street']} ${el.tags['addr:housenumber']||''}` : null,
+                        emergency: el.tags['emergency'] === 'yes' ? 'ER Available' : 'Hospital'
+                    };
+
+                    this.setDestination(finalTarget);
+
+                } catch (e) {
+                    this.log("Network Error: Unable to reach map server.", "error");
+                    this.speak("Network error. Unable to retrieve hospital data.");
+                }
+            }
+
+            setDestination(hospital) {
+                this.log(`Target locked: ${hospital.name}`);
+                this.speak(`Nearest facility found: ${hospital.name}. Distance ${hospital.dist} kilometers. Calculating route.`);
+                
+                this.ui.navPanel.classList.remove('hidden');
+                this.ui.targetName.innerText = hospital.name;
+                
+                // Update details
+                let detailsText = "";
+                if (hospital.emergency) detailsText += `[${hospital.emergency}] `;
+                if (hospital.address) detailsText += hospital.address;
+                this.ui.targetDetails.innerText = detailsText || "Fetching details...";
+                
+                // Update contact button
+                if (hospital.phone) {
+                    this.ui.targetContact.classList.remove('hidden');
+                    this.ui.callBtn.href = `tel:${hospital.phone}`;
+                } else {
+                    this.ui.targetContact.classList.add('hidden');
+                }
+
+                const hospitalIcon = L.divIcon({
+                    html: '<i class="fa-solid fa-hospital text-red-500 text-3xl" style="filter: drop-shadow(0 0 5px red);"></i>',
+                    className: 'bg-transparent',
+                    iconSize: [30, 30],
+                    iconAnchor: [15, 30]
+                });
+                
+                // Detailed Popup
+                let popupContent = `<strong class="text-lg">${hospital.name}</strong><br>`;
+                if (hospital.address) popupContent += `<span class="text-xs text-gray-500">${hospital.address}</span><br>`;
+                if (hospital.phone) popupContent += `<span class="text-sm font-bold text-green-600"><i class="fa-solid fa-phone"></i> ${hospital.phone}</span>`;
+
+                const marker = L.marker([hospital.lat, hospital.lng], {icon: hospitalIcon})
+                    .addTo(this.map)
+                    .bindPopup(popupContent)
+                    .openPopup();
+                this.hospitalMarkers.push(marker);
+
+                this.calculateRoute(hospital);
+            }
+
+            async calculateRoute(hospital) {
+                const start = this.state.location;
+                // OSRM Routing
+                const url = `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${hospital.lng},${hospital.lat}?overview=full&geometries=geojson`;
+
+                try {
+                    const res = await fetch(url);
+                    const json = await res.json();
+                    
+                    if (json.code !== "Ok") throw new Error("Route not found");
+
+                    const route = json.routes[0];
+                    const distance = (route.distance / 1000).toFixed(1); // km
+                    const duration = Math.round(route.duration / 60); // min
+
+                    this.ui.targetDist.innerText = `${distance} km`;
+                    this.ui.targetEta.innerText = `${duration} min`;
+
+                    if (this.routeLayer) this.map.removeLayer(this.routeLayer);
+                    
+                    this.routeLayer = L.geoJSON(route.geometry, {
+                        style: { color: '#00f2ff', weight: 5, opacity: 0.8, dashArray: '10, 10', lineCap: 'round' }
+                    }).addTo(this.map);
+
+                    this.map.fitBounds(this.routeLayer.getBounds(), { padding: [50, 50] });
+                    this.speak(`Route calculated. ${distance} kilometers. ETA ${duration} minutes.`);
+
+                } catch (e) {
+                    // Fallback line
+                    if (this.routeLayer) this.map.removeLayer(this.routeLayer);
+                    this.routeLayer = L.polyline([[start.lat, start.lng], [hospital.lat, hospital.lng]], 
+                        {color: 'red', dashArray: '5, 10'}).addTo(this.map);
+                }
+            }
+
+            calculateDistance(lat1, lon1, lat2, lon2) {
+                const R = 6371; 
+                const dLat = (lat2 - lat1) * Math.PI / 180;
+                const dLon = (lon2 - lon1) * Math.PI / 180;
+                const a = Math.sin(dLat/2) * Math.sin(dLat/2) + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
+                return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            window.astra = new AstraApp();
+        });
+
+    </script>
+</body>
+</html>
+
+
